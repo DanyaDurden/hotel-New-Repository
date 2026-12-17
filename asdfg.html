@@ -1,0 +1,156 @@
+<script>
+    function createEmptyGuest() {
+        return {
+            surname: '',
+            name: '',
+            patronymic: '',
+            birthday: '',
+            gender: 'м',
+            document_type_id: '1',
+            document_number: '',
+        }
+    }
+
+    export default {
+        data() {
+            return {
+                arrDate: '',
+                depDate: '',
+                selectedCategoryId: null,
+                email: '',
+                phone: '',
+                city: '',
+                categories: [],
+                calculations: {},
+                loadingCategories: false,
+                submitting: false,
+                errorMessage: '',
+                guests: [createEmptyGuest()],
+            }
+        },
+        watch: {
+            arrDate() {
+                if (this.categories.length) {
+                    this.updateCalculations()
+                }
+            },
+            depDate() {
+                if (this.categories.length) {
+                    this.updateCalculations()
+                }
+            },
+        },
+        mounted() {
+            this.initFromQuery()
+            this.loadCategories()
+        },
+        methods: {
+            initFromQuery() {
+                if (typeof this.$route.query.arr_date === 'string') {
+                    this.arrDate = this.$route.query.arr_date
+                }
+                if (typeof this.$route.query.dep_date === 'string') {
+                    this.depDate = this.$route.query.dep_date
+                }
+                if (typeof this.$route.query.guests === 'string') {
+                    const count = Number(this.$route.query.guests)
+                    if (count > 0 && count <= 10) {
+                        this.guests = Array.from({ length: count }, () => createEmptyGuest())
+                    }
+                }
+            },
+            async loadCategories() {
+                this.loadingCategories = true
+                this.errorMessage = ''
+                try {
+                    this.categories = await getCategories()
+                    if (this.categories.length > 0 && this.selectedCategoryId === null) {
+                        this.selectedCategoryId = this.categories[0].id
+                    }
+                    await this.updateCalculations()
+                } catch (e) {
+                    this.errorMessage = e?.message || 'Не удалось загрузить категории номеров'
+                } finally {
+                    this.loadingCategories = false
+                }
+            },
+            async updateCalculations() {
+                if (!this.arrDate || !this.depDate || this.arrDate >= this.depDate) {
+                    this.calculations = {}
+                    return
+                }
+
+                const entries = await Promise.all(
+                    this.categories.map(async (cat) => {
+                        try {
+                            const days = await calculateStay({
+                                arr_date: this.arrDate,
+                                dep_date: this.depDate,
+                                room_category_id: cat.id,
+                            })
+                            const total = days.reduce((sum, day) => sum + Number(day.value || 0), 0)
+                            const available = days.length
+                                ? Math.min(...days.map((day) => Number(day.available_rooms ?? 0)))
+                                : cat.number_of_apartments
+                            return [cat.id, { total, available }]
+                        } catch {
+                            return null
+                        }
+                    }),
+                )
+
+                const next = {}
+                for (const item of entries) {
+                    if (item) {
+                        next[item[0]] = item[1]
+                    }
+                }
+                this.calculations = next
+            },
+            addGuest() {
+                this.guests.push(createEmptyGuest())
+            },
+            removeGuest(index) {
+                if (this.guests.length > 1) {
+                    this.guests.splice(index, 1)
+                }
+            },
+            async submitBooking() {
+                this.errorMessage = ''
+
+                if (!this.arrDate || !this.depDate) {
+                    this.errorMessage = 'Укажите дату заезда и дату отъезда'
+                    return
+                }
+                if (this.arrDate >= this.depDate) {
+                    this.errorMessage = 'Дата отъезда должна быть позже даты заезда'
+                    return
+                }
+                if (!this.selectedCategoryId) {
+                    this.errorMessage = 'Выберите категорию номера'
+                    return
+                }
+
+                this.submitting = true
+                try {
+                    const result = await createBooking({
+                        arr_date: this.arrDate,
+                        dep_date: this.depDate,
+                        room_category_id: this.selectedCategoryId,
+                        email: this.email,
+                        phone: this.phone,
+                        city: this.city,
+                        guests: this.guests,
+                    })
+
+                    const code = result?.code || ''
+                    this.$router.push({ path: '/booking', query: code ? { code } : {} })
+                } catch (e) {
+                    this.errorMessage = e?.message || 'Ошибка при создании заявки на бронирование'
+                } finally {
+                    this.submitting = false
+                }
+            },
+        },
+    }
+</script>
